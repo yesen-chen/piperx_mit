@@ -1,0 +1,15 @@
+[project]
+name = "piperx-mit"
+version = "0.1.0"
+description = "PiperX S-V1.8-8 joint impedance (MIT) servo with identified gravity compensation"
+requires-python = ">=3.10"
+dependencies = ["numpy", "pyAgxArm"]
+
+[project.optional-dependencies]
+server = ["portal"]
+
+[tool.setuptools.packages.find]
+include = ["piperx_mit*"]
+
+[tool.setuptools.package-data]
+piperx_mit = ["tools/*.json"]
