@@ -7,6 +7,8 @@ dependencies = ["numpy", "pyAgxArm"]
 
 [project.optional-dependencies]
 server = ["portal"]
+model = ["mujoco>=3.5", "mink==0.0.12", "daqp", "scipy>=1.15", "pyyaml"]
+enpire = ["gymnasium", "opencv-python-headless"]
 
 [tool.setuptools.packages.find]
 include = ["piperx_mit*"]

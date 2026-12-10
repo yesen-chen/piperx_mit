@@ -9,7 +9,8 @@
 2. 所有程序的退出路径（Ctrl-C、故障、超速、反馈丢失）都会自动切成 **MOVE J 在当前实测位姿保持**。看到 `MOVE J hold` 就说明臂已经被位置环接住，属正常。
 3. 不要修改 `piperx_mit/arm.py` 里的安全逻辑或 `Limits` 默认值来"让测试通过"。参数要调整时，先把现象和日志汇报给人。
 4. 每个测试只由人按 Enter 或 Ctrl-C 来推进，AI 不要自动连续跑多个真机命令。
-5. 每一步都要把终端的完整输出和生成的日志路径（`~/piperx_logs/mit/*.npz`）记下来，填到第 9 节的汇报模板里。
+5. 每一步都要把终端的完整输出和生成的日志路径（`~/piperx_logs/mit/*.npz`）记下来，填到第 11 节的汇报模板里。
+6. 跑任何离线/排练命令前先确认 11333/11334 端口上有没有真机 server（`ss -ltnp | grep 1133`）。离线排练只用 `--fake --port 2133x` 和 `enpire_check --offline`。
 
 ## 1. 环境准备（每次上电后）
 
@@ -22,7 +23,7 @@ PY=/home/yesen/piper_sdk/.venv/bin/python
 
 双臂时不要用上面的 `can0`，改用第 9 节的固定命名 `can_left` / `can_right`。
 
-先做离线自检（不接臂也能跑，约 1 分钟，应显示 `Ran 24 tests ... OK`）：
+先做离线自检（不接臂也能跑，约 1 分钟，应显示 `Ran 44 tests ... OK`；站点模型的测试需要 `mujoco mink daqp scipy pyyaml`，没装时会跳过）：
 
 ```bash
 $PY -m unittest discover -s tests
@@ -260,7 +261,104 @@ $PY -m piperx_mit.client_check --both --joint 2 --amp-deg 5 --duration 10
 2. 左臂不受影响：`client_check --side left --joint 1 --amp-deg 5` 仍然正常跟踪。
 3. 重新启动右臂 server，`client_check --both` 再跑一段，确认能恢复。
 
-## 10. 汇报模板（每项都复制终端输出）
+## 10. T9 站点模型与 ENPIRE（双臂运动学）
+
+模型由配置生成，不要手改 XML：
+
+- `station/piperx_dual.yaml`：两臂底座位姿（`base_xyz` m、`base_rpy_deg`）、每侧 tool 名、hover 关节角、相机位姿。
+- `piperx_mit/tools/<tool>.json` 的 `tcp` 段：TCP 相对法兰（link6）的 `xyz`/`rpy_deg`、夹爪全开宽度 `gripper_max_m`、来源 `source`（`flange` 没有偏移 / `urdf` 推算 / `measured` 实测）。
+- 改完任何一项都要重新生成：`$PY -m piperx_mit.build_station`。它写 `models/piperx_station.xml` 和 `models/piperx_poses.json`，XML 头部注释记录了用的底座位姿、tool、TCP 偏移和来源。
+
+坐标系约定（所有打印都带标签）：
+
+| 名字 | 含义 |
+|---|---|
+| `flange` | link6 法兰，固件 `get_flange_pose` 报的就是它，基座坐标系 |
+| `grasp` / `tcp(...)` | `<side>_grasp_site` = 法兰 × tool.tcp，ENPIRE 的末端位姿和 IK 目标，站点世界坐标系 |
+| 世界坐标系 | x 向前（朝桌面），y 向左，z 向上，原点与 YAM 站点一致 |
+
+### 10.1 FK 核对（只读，不动臂）
+
+`fk_check` 只监听 CAN，不使能、不发命令。臂由 server 拿着或处在 MOVE J 保持时都可以跑。
+
+```bash
+$PY -m piperx_mit.fk_check --side right
+$PY -m piperx_mit.fk_check --side left
+```
+
+在 3 个差别大的位姿各跑一次（用 server + client，或上位机 MOVE J 摆好）。看 `flange model-fw` 一行：
+
+- `|dp|` 应小于约 5 mm，`dR` 小于约 1°。
+- 更大说明模型和固件的连杆参数不一致，停下来汇报三组输出。
+
+### 10.2 TCP 尺子核对
+
+1. 夹爪闭合，跑 `fk_check --side right --watch`。
+2. 用尺子量法兰面到两指尖中点的距离，和 tool 文件 `tcp.xyz` 的 z（当前 URDF 推算值 0.1425 m）比较。
+3. 差别大于 5 mm 时，把实测值写进 tool json 的 `tcp.xyz`，`tcp.source` 改成 `"measured"`，重新 `build_station`。
+4. 换指尖时：新建一个 tool 文件（重力辨识 + `tcp` 段），在 yaml 里改 tool 名，重新生成。
+
+### 10.3 量底座位姿和碰指尖核对
+
+1. 卷尺量两臂底座中心（base_link 原点，底座安装面中心）相对一个桌面参考点的位置，以及两臂的朝向。写进 yaml 的 `base_xyz` / `base_rpy_deg`，`base_source: tape`，重新 `build_station`。
+2. 碰指尖核对：两个 server 都开着；人手扶着两只臂（float 或低刚度 spring），让两臂闭合的指尖碰在同一点。然后跑：
+
+   ```bash
+   $PY -m piperx_mit.fk_check --both
+   ```
+
+   `grasp left-right |d|` 应小于约 10 mm。换 2～3 个碰点再看。超过时先查 y 方向间距和 yaw，调 yaml 后重新生成，再核对。
+
+### 10.4 ENPIRE 环境
+
+一次性准备（ENPIRE 已打补丁时跳过 apply）：
+
+```bash
+cd /home/yesen/cys/agent_robot
+git -C third_party/ENPIRE apply ../../piperx_mit/enpire/0001-robot-poses-override.patch
+source piperx_mit/enpire/env.sh
+```
+
+- 补丁只增加一个开关：设置 `ENPIRE_ROBOT_POSES_JSON` 时，用 PiperX 的 reset（全 0 折叠位）和 hover 位姿替换 YAM 的值；不设置时行为不变。
+- 右臂还没装 D405，ENPIRE 的相机列表里不能有 `right`，否则启动报 `No MuJoCo camera for logical camera 'right'`。
+- 离线排练（不接臂，用 21333/21334 端口，绝不占用真机端口）：
+
+  ```bash
+  $PY -m piperx_mit.server --side left  --fake --port 21333
+  $PY -m piperx_mit.server --side right --fake --port 21334 --tool gripper_right
+  $PY -m piperx_mit.enpire_check --offline --yes --mode cartesian --move both
+  ```
+
+### 10.5 分模式真机验证
+
+两个 server 都要在跑（ENPIRE 一定会连两个端口）。先只动右臂，左臂可以是真机 server（只做保持），也可以用 `--fake` server 代替。
+
+`enpire_check` 的流程，每一步都等人按 Enter：
+
+1. 连接时 ENPIRE 发 `kp=kd=0`，两只臂进入 float（只有重力前馈）。手扶住。
+2. reset 到 hover（约 0.3 rad/s 的插值）。
+3. 执行下面某一种模式的动作。
+
+```bash
+$PY -m piperx_mit.enpire_check --mode joint     --move right --joint 1 --amp 5
+$PY -m piperx_mit.enpire_check --mode cartesian --move right --amp 0.02
+$PY -m piperx_mit.enpire_check --mode delta_ee  --move right --amp 0.02
+```
+
+各模式的检查项：
+
+- `joint`：`max |q - q_cmd|` 与 T6 相当（约 2° 内）。
+- `cartesian`：grasp_site 沿世界 x、y、z 依次 ±2 cm。
+  - `max tracking error` 应小于约 10 mm；`static tcp offset` 是静态重力偏差。
+  - 目测方向：x 向前、y 向左、z 向上。
+- `delta_ee`：沿 x、y、z 各平移一个来回，再绕世界 z 转 ±10°。
+  - `back at start?` 的 `dp` 应在几 mm 内；z 上多出的几 mm 是 ENPIRE 用实测位姿重新起算（右臂向上反向时还会把 z 对齐到实测）导致的，与静态下垂同量级就正常。
+  - 目测转动绕竖直轴。
+- 右臂三种模式都通过后，左臂重复一次，最后 `--move both`。
+
+Ctrl-C 只停止发送，server 保持最后的目标；要退出时再在各自 server 终端按 Ctrl-C（MOVE J 保持）。
+
+## 11. 汇报模板（每项都复制终端输出）
 
 ```text
 T1 spring: 静止偏移 / 推回情况 / 振荡? / trip_reason / log 路径
@@ -271,6 +369,7 @@ T4 dropout: 0.1/0.5/2 s 的 max move，肉眼现象
 T5 刚度: 每档手感、振荡、saturation ticks，选定的 kp/kd
 T6 server: 各关节 tracking error、断开后是否保持、夹爪 1.0/0.0 对应的实测宽度
 T8 双臂: 两个 bus-info 与 can_left/can_right 对应、左右各自 gravity_id 结果、--both 三段的 tracking 和 idle hold、Ctrl-C 一侧后另一侧是否仍正常
+T9 模型: fk_check 三个位姿的 flange |dp|/dR、尺量 TCP 与 tcp.xyz、卷尺底座值、碰指尖 |d|、enpire_check 三种模式各侧的输出和目测方向
 异常: 任何 SERVO STOPPED / trip_reason 原文
 ```
 

@@ -109,6 +109,54 @@ def payload_regressor(q):
     return G * Y
 
 
+TCP_SOURCES = ("flange", "urdf", "measured")
+DEFAULT_GRIPPER_MAX_M = 0.1
+
+
+@dataclass
+class Tcp:
+    """Tool center point relative to the flange (link6) frame.
+
+    source "flange" means no offset is known: the TCP is the flange itself.
+    """
+
+    xyz: np.ndarray = field(default_factory=lambda: np.zeros(3))
+    rpy_deg: np.ndarray = field(default_factory=lambda: np.zeros(3))
+    gripper_max_m: float = DEFAULT_GRIPPER_MAX_M
+    source: str = "flange"
+
+    def __post_init__(self):
+        self.xyz = np.asarray(self.xyz, float).reshape(3)
+        self.rpy_deg = np.asarray(self.rpy_deg, float).reshape(3)
+        if self.source not in TCP_SOURCES:
+            raise ValueError(f"tcp.source must be one of {TCP_SOURCES}, got {self.source!r}")
+
+    @property
+    def frame(self):
+        """(R, p) of the TCP in the flange frame."""
+        return _rpy(*np.radians(self.rpy_deg)), self.xyz.copy()
+
+    @property
+    def label(self):
+        return "flange" if self.source == "flange" else f"tcp({self.source})"
+
+    @classmethod
+    def from_dict(cls, d):
+        if not d:
+            return cls()
+        return cls(xyz=d.get("xyz", [0, 0, 0]), rpy_deg=d.get("rpy_deg", [0, 0, 0]),
+                   gripper_max_m=float(d.get("gripper_max_m", DEFAULT_GRIPPER_MAX_M)),
+                   source=d.get("source", "flange"))
+
+    def to_dict(self):
+        return {
+            "xyz": [round(float(x), 5) for x in self.xyz],
+            "rpy_deg": [round(float(x), 3) for x in self.rpy_deg],
+            "gripper_max_m": round(float(self.gripper_max_m), 4),
+            "source": self.source,
+        }
+
+
 @dataclass
 class Tool:
     """Identified end-of-arm configuration. Payload is relative to the official gripper."""
@@ -118,6 +166,7 @@ class Tool:
     scale: np.ndarray = field(default_factory=lambda: np.ones(6))
     feedback_sign: np.ndarray = field(default_factory=lambda: np.ones(6))
     info: dict = field(default_factory=dict)
+    tcp: Tcp = field(default_factory=Tcp)
 
     def gravity(self, q, opening_m=0.0):
         return self.scale * arm_gravity(q, opening_m) + payload_regressor(q) @ self.payload
@@ -148,6 +197,7 @@ class Tool:
             scale=np.asarray(d.get("scale", [1.0] * 6), float),
             feedback_sign=np.asarray(d.get("feedback_sign", [1.0] * 6), float),
             info=d.get("info", {}),
+            tcp=Tcp.from_dict(d.get("tcp")),
         )
 
     def save(self, path=None):
@@ -160,6 +210,7 @@ class Tool:
             "payload_com_m": [round(x, 5) for x in self.com_m],
             "scale": [round(float(x), 4) for x in self.scale],
             "feedback_sign": [int(x) for x in self.feedback_sign],
+            "tcp": self.tcp.to_dict(),
             "info": self.info,
         }
         path.write_text(json.dumps(d, indent=2, ensure_ascii=False) + "\n")

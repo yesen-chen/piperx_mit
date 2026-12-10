@@ -178,7 +178,8 @@ def main(argv=None):
     add_side_args(ap, port=True)
     ap.add_argument("--kp", type=_vec, default=PIPER_KP.tolist(), help="PiperX gains matching YAM defaults")
     ap.add_argument("--kd", type=_vec, default=PIPER_KD.tolist())
-    ap.add_argument("--gripper-max-m", type=float, default=0.1, help="width at normalized 1.0")
+    ap.add_argument("--gripper-max-m", type=float, default=None,
+                    help="width at normalized 1.0 (default: tool tcp.gripper_max_m)")
     ap.add_argument("--gripper-force", type=float, default=2.0, help="N, passed to move_gripper_m")
     ap.add_argument("--fake", action="store_true", help="serve the offline simulator")
     args = resolve_side(ap.parse_args(argv))
@@ -191,16 +192,17 @@ def main(argv=None):
     else:
         robot, gripper = open_robot(args.channel)
     tool = Tool.load(args.tool)
+    gripper_max_m = args.gripper_max_m if args.gripper_max_m is not None else tool.tcp.gripper_max_m
     servo = PiperXMIT(robot, gripper, tool=tool, kp=args.kp, kd=args.kd, limits=Limits())
     follower = PiperXFollower(robot, gripper, servo, kp=args.kp, kd=args.kd,
-                              gripper_max_m=args.gripper_max_m, gripper_force=args.gripper_force)
+                              gripper_max_m=gripper_max_m, gripper_force=args.gripper_force)
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
 
     servo.start()
     server = follower.make_server(args.port)
     server.start(block=False)
     print(f"PiperX follower on :{args.port}  side={args.side}  channel={args.channel}  "
-          f"tool={tool.name}  kp={args.kp}  kd={args.kd}", flush=True)
+          f"tool={tool.name}  gripper_max_m={gripper_max_m}  kp={args.kp}  kd={args.kd}", flush=True)
     print("holding entry pose; Ctrl-C = MOVE J hold and exit", flush=True)
     reported = False
     try:

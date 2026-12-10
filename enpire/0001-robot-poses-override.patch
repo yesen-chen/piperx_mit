@@ -1,0 +1,36 @@
+diff --git a/enpire/env/forge/robot/constants.py b/enpire/env/forge/robot/constants.py
+index f85519b..11cc273 100644
+--- a/enpire/env/forge/robot/constants.py
++++ b/enpire/env/forge/robot/constants.py
+@@ -145,5 +145,31 @@ HOVER_JOINT_POSE = {
+     "right_gripper_pos": np.zeros(1, dtype=np.float32),
+ }
+ 
++
++def _apply_robot_poses_override() -> None:
++    """Replace reset/hover targets for a non-YAM station (e.g. PiperX).
++
++    ``ENPIRE_ROBOT_POSES_JSON`` points to a JSON with any of
++    ``DEFAULT_RESET_JOINT_STATE``, ``HOVER_JOINT_POSE`` (joint dicts) and
++    ``HOVER_EE_POSE`` (same layout as above). Unset keeps the YAM values.
++    """
++    import json
++    import os
++    from pathlib import Path
++
++    path = os.environ.get("ENPIRE_ROBOT_POSES_JSON", "").strip()
++    if not path:
++        return
++    data = json.loads(Path(path).expanduser().read_text())
++    g = globals()
++    for key in ("DEFAULT_RESET_JOINT_STATE", "HOVER_JOINT_POSE"):
++        if key in data:
++            g[key] = {k: np.asarray(v, dtype=np.float32) for k, v in data[key].items()}
++    if "HOVER_EE_POSE" in data:
++        g["HOVER_EE_POSE"] = data["HOVER_EE_POSE"]
++
++
++_apply_robot_poses_override()
++
+ # Video compression
+ DEFAULT_COMPRESSED_VIDEO_SHAPE = (256, 256)

@@ -5,7 +5,7 @@ from pathlib import Path
 
 import numpy as np
 
-from piperx_mit.gravity import G, Tool, arm_gravity, forward, payload_regressor
+from piperx_mit.gravity import G, Tcp, Tool, arm_gravity, forward, payload_regressor
 
 LO = np.array([-2.6, 0.05, -2.9, -1.5, -1.5, -3.1])
 HI = np.array([2.6, 3.1, -0.05, 1.5, 1.5, 3.1])
@@ -40,9 +40,11 @@ class GravityTest(unittest.TestCase):
 
     def test_tool_roundtrip(self):
         tool = Tool(name="t", payload=np.array([0.1, 0.003, -0.001, 0.006]),
-                    scale=np.array([1, 1.1, 0.95, 1, 1, 1.0]), feedback_sign=np.array([1, 1, 1, -1, -1, 1.0]))
+                    scale=np.array([1, 1.1, 0.95, 1, 1, 1.0]), feedback_sign=np.array([1, 1, 1, -1, -1, 1.0]),
+                    tcp=Tcp(xyz=[0.001, 0, 0.15], rpy_deg=[0, 0, 90], gripper_max_m=0.07, source="measured"))
         with tempfile.TemporaryDirectory() as d:
             back = Tool.load(tool.save(Path(d) / "t.json"))
+        self.assertEqual(back.tcp.to_dict(), tool.tcp.to_dict())
         np.testing.assert_allclose(back.payload, tool.payload, atol=1e-6)
         np.testing.assert_allclose(back.scale, tool.scale, atol=1e-4)
         q = np.array([0.1, 1.0, -1.2, 0.3, 0.4, 0.5])

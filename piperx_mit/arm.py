@@ -92,7 +92,8 @@ def read_state(robot, gripper=None):
                  ctrl, mode, status, teach, width, float(ja.timestamp))
 
 
-def open_robot(channel="can0", check_firmware=True):
+def connect_passive(channel="can0", check_firmware=True):
+    """Connect and listen only: no enable, no mode change, no motion command."""
     from pyAgxArm import AgxArmFactory, ArmModel, PiperFW, create_agx_arm_config
 
     cfg = create_agx_arm_config(robot=ArmModel.PIPER_X, firmeware_version=PiperFW.V188,
@@ -106,6 +107,11 @@ def open_robot(channel="can0", check_firmware=True):
         if FIRMWARE not in sw:
             robot.disconnect()
             raise RuntimeError(f"expected firmware {FIRMWARE}, got {fw!r}")
+    return robot
+
+
+def open_robot(channel="can0", check_firmware=True):
+    robot = connect_passive(channel, check_firmware)
     gripper = robot.init_effector(robot.OPTIONS.EFFECTOR.AGX_GRIPPER)
     deadline = time.monotonic() + 5.0
     while not robot.enable():

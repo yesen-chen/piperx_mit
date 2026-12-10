@@ -29,7 +29,7 @@ import numpy as np
 
 from .arm import (LIMIT_MARGIN, Q_MAX, Q_MIN, Limits, PiperXMIT, hold_movej, open_robot,
                   read_state, wait_motion_done)
-from .gravity import Tool, arm_gravity, payload_regressor
+from .gravity import TOOLS_DIR, Tool, arm_gravity, payload_regressor
 from .side import add_side_args, resolve_side
 
 ID_KP = [10, 40, 30, 15, 10, 6]
@@ -202,6 +202,8 @@ def identify(robot, gripper, *, name, method="mit", span=1.0, base_tool="gripper
     ratio = [float(np.dot(target[:, j], sign[j] * fb[:, j]) / max(np.dot(fb[:, j], fb[:, j]), 1e-9))
              for j in range(6)]
     tool = Tool(name=name, payload=theta, feedback_sign=sign)
+    if (TOOLS_DIR / f"{name}.json").exists():
+        tool.tcp = Tool.load(name).tcp
     tool.info = {
         "identified": time.strftime("%Y-%m-%d %H:%M:%S"),
         "method": method,
