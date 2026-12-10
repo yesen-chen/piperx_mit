@@ -30,6 +30,7 @@ import numpy as np
 from .arm import (LIMIT_MARGIN, Q_MAX, Q_MIN, Limits, PiperXMIT, hold_movej, open_robot,
                   read_state, wait_motion_done)
 from .gravity import Tool, arm_gravity, payload_regressor
+from .side import add_side_args, resolve_side
 
 ID_KP = [10, 40, 30, 15, 10, 6]
 ID_KD = [0.5, 1.5, 1.2, 0.4, 0.3, 0.2]
@@ -224,14 +225,16 @@ def identify(robot, gripper, *, name, method="mit", span=1.0, base_tool="gripper
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--tool", required=True, help="name to save under piperx_mit/tools/")
-    ap.add_argument("--channel", default="can0")
+    add_side_args(ap, tool=False)
+    ap.add_argument("--tool", help="name to save under piperx_mit/tools/ "
+                    "(required, or gripper_d405_<side> with --side)")
     ap.add_argument("--method", choices=["mit", "movej"], default="mit")
     ap.add_argument("--span", type=float, default=1.0, help="scale the pose excursions")
     ap.add_argument("--base-tool", default="gripper", help="feedforward while measuring (mit)")
     ap.add_argument("--fake", action="store_true", help="offline simulator with a 100 g payload")
     ap.add_argument("--yes", action="store_true")
-    args = ap.parse_args(argv)
+    args = resolve_side(ap.parse_args(argv), tool_required=True)
+    print(f"side={args.side} channel={args.channel} -> tools/{args.tool}.json", flush=True)
     if args.fake:
         from .sim import FakeRobot
         robot = FakeRobot(true_payload=[0.1, 0.1 * 0.03, 0.0, 0.1 * 0.06])

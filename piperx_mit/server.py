@@ -34,6 +34,7 @@ import numpy as np
 
 from .arm import Q_MAX, Q_MIN, Limits, PiperXMIT, open_robot, read_state
 from .gravity import Tool
+from .side import add_side_args, check_tool_exists, resolve_side
 
 YAM_KP = np.array([80.0, 80.0, 80.0, 40.0, 10.0, 10.0])
 YAM_KD = np.array([5.0, 5.0, 5.0, 1.5, 1.5, 1.5])
@@ -174,15 +175,14 @@ def _vec(text):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--channel", default="can0")
-    ap.add_argument("--port", type=int, default=11333, help="ENPIRE left follower 11333, right 11334")
-    ap.add_argument("--tool", default="gripper", help="tool json name in piperx_mit/tools or a path")
+    add_side_args(ap, port=True)
     ap.add_argument("--kp", type=_vec, default=PIPER_KP.tolist(), help="PiperX gains matching YAM defaults")
     ap.add_argument("--kd", type=_vec, default=PIPER_KD.tolist())
     ap.add_argument("--gripper-max-m", type=float, default=0.1, help="width at normalized 1.0")
     ap.add_argument("--gripper-force", type=float, default=2.0, help="N, passed to move_gripper_m")
     ap.add_argument("--fake", action="store_true", help="serve the offline simulator")
-    args = ap.parse_args(argv)
+    args = resolve_side(ap.parse_args(argv))
+    check_tool_exists(args)
 
     if args.fake:
         from .sim import FakeRobot
@@ -199,7 +199,8 @@ def main(argv=None):
     servo.start()
     server = follower.make_server(args.port)
     server.start(block=False)
-    print(f"PiperX follower on :{args.port}  tool={tool.name}  kp={args.kp}  kd={args.kd}", flush=True)
+    print(f"PiperX follower on :{args.port}  side={args.side}  channel={args.channel}  "
+          f"tool={tool.name}  kp={args.kp}  kd={args.kd}", flush=True)
     print("holding entry pose; Ctrl-C = MOVE J hold and exit", flush=True)
     reported = False
     try:

@@ -17,6 +17,7 @@ import numpy as np
 
 from .arm import Limits, PiperXMIT, open_robot
 from .gravity import Tool
+from .side import add_side_args, check_tool_exists, resolve_side
 
 FLOAT_KP = [0.5] * 6
 FLOAT_KD = [1.0, 1.5, 1.2, 0.5, 0.5, 0.3]
@@ -82,15 +83,15 @@ def _dropout(servo, pauses):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("mode", choices=["float", "spring", "dropout"])
-    ap.add_argument("--channel", default="can0")
-    ap.add_argument("--tool", default="gripper", help="tool json name in piperx_mit/tools or a path")
+    add_side_args(ap)
     ap.add_argument("--kp", type=_vec, help="one value or six, comma separated")
     ap.add_argument("--kd", type=_vec)
     ap.add_argument("--duration", type=float, default=60.0)
     ap.add_argument("--ramp", type=float, default=0.5)
     ap.add_argument("--pauses", type=_vec, default=[0.1, 0.5, 2.0])
     ap.add_argument("--fake", action="store_true", help="run against the offline simulator")
-    args = ap.parse_args(argv)
+    args = resolve_side(ap.parse_args(argv))
+    check_tool_exists(args)
 
     if args.mode == "float":
         kp, kd = args.kp or FLOAT_KP, args.kd or FLOAT_KD
@@ -106,7 +107,8 @@ def main(argv=None):
         robot, gripper = open_robot(args.channel)
     servo = PiperXMIT(robot, gripper, tool=tool, kp=kp, kd=kd, ramp_s=args.ramp, limits=Limits())
 
-    print(f"mode={args.mode} tool={tool.name} kp={list(kp)} kd={list(kd)}")
+    print(f"mode={args.mode} side={args.side} channel={args.channel} tool={tool.name} "
+          f"kp={list(kp)} kd={list(kd)}")
     servo.start()
     q0 = servo.goal
     st0 = servo.last_state
@@ -127,7 +129,8 @@ def main(argv=None):
     finally:
         servo.stop("operator stop")
         LOG_DIR.mkdir(parents=True, exist_ok=True)
-        path = servo.save_log(LOG_DIR / f"{args.mode}_{time.strftime('%Y%m%d_%H%M%S')}.npz")
+        prefix = f"{args.mode}_{args.side}" if args.side else args.mode
+        path = servo.save_log(LOG_DIR / f"{prefix}_{time.strftime('%Y%m%d_%H%M%S')}.npz")
         _summary(servo, q0)
         print(f"MOVE J hold at measured pose. log: {path}")
         time.sleep(0.2)

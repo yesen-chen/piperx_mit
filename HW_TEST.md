@@ -20,6 +20,8 @@ cd /home/yesen/cys/agent_robot/piperx_mit
 PY=/home/yesen/piper_sdk/.venv/bin/python
 ```
 
+双臂时不要用上面的 `can0`，改用第 9 节的固定命名 `can_left` / `can_right`。
+
 先做离线自检（不接臂也能跑，约 1 分钟，应显示 `Ran 24 tests ... OK`）：
 
 ```bash
@@ -182,7 +184,83 @@ $PY -m piperx_mit.server --tool gripper_d405 ...
 
 预期：D405 加支架的质量大约是 +0.07 到 +0.12 kg，质心偏向相机一侧。相机的 USB 线要固定好，避免线缆拉扯被当成负载。
 
-## 9. 汇报模板（每项都复制终端输出）
+## 9. T8 双臂（两只 PiperX，各接一个 USB-CAN）
+
+布局和 ENPIRE / ASPIRE 的双臂 YAM 一致，每只臂一个独立进程：
+
+| | CAN 名 | server 端口 | tool 文件 |
+|---|---|---|---|
+| 左臂 | `can_left` | 11333 | `tools/gripper_d405_left.json` |
+| 右臂 | `can_right` | 11334 | `tools/gripper_d405_right.json` |
+
+所有命令加 `--side left` 或 `--side right`，就会自动用上表的 CAN 名、端口和 tool。显式传的 `--channel/--port/--tool` 仍然优先。
+
+### 9.1 固定 CAN 名字
+
+两个 USB-CAN 插上后，系统给的 `can0/can1` 顺序不固定，必须按 USB 口固定命名：
+
+```bash
+bash /home/yesen/piper_sdk/piper_sdk/find_all_can_port.sh
+# 输出类似：Interface can0 is connected to USB port 3-1.1:1.0
+```
+
+把两个 bus-info 填进 `can_muti_activate.sh` 的 `USB_PORTS`（建议复制一份到自己的目录再改）：
+
+```bash
+USB_PORTS["<左臂的 bus-info>"]="can_left:1000000"
+USB_PORTS["<右臂的 bus-info>"]="can_right:1000000"
+```
+
+然后执行它，确认 `ip -brief link show type can` 里出现 `can_left`、`can_right`，状态 UP。之后 USB-CAN 不要换插口；换了就重新查 bus-info。
+
+**核对左右**：只给左臂上电，跑 `$PY -m piperx_mit.park --side left`，在 Enter 之前看打印的关节角是不是左臂的当前姿态，然后 Ctrl-C。右臂同样核对一次。
+
+### 9.2 每只臂单独辨识重力
+
+两只臂末端一样，但本体 CAD 残差不同，所以每只臂各做一次 T3，不共用 `gripper_d405.json`。一次只做一只臂，另一只臂保持现状、不在扫掠范围内：
+
+```bash
+$PY -m piperx_mit.gravity_id --side left     # 写 tools/gripper_d405_left.json
+$PY -m piperx_mit.feel float --side left --duration 40
+$PY -m piperx_mit.gravity_id --side right    # 写 tools/gripper_d405_right.json
+$PY -m piperx_mit.feel float --side right --duration 40
+```
+
+通过标准与 T3 / T3' 相同。还没辨识的那一侧，`feel` 和 `server` 会直接报错 `tool file ... not found`，这是有意的：不会拿错的 tool 去开臂。
+
+### 9.3 双臂 server 加客户端
+
+终端 A 和终端 B 各开一只臂（增益沿用单臂调好的那组）：
+
+```bash
+$PY -m piperx_mit.server --side left \
+  --kp 20,22,16,10,6,4 --kd 1.0,0.8,0.6,0.4,0.3,0.2
+$PY -m piperx_mit.server --side right \
+  --kp 20,22,16,10,6,4 --kd 1.0,0.8,0.6,0.4,0.3,0.2
+```
+
+终端 C：
+
+```bash
+$PY -m piperx_mit.client_check --both --joint 1 --amp-deg 5 --duration 10
+$PY -m piperx_mit.client_check --both --joint 2 --amp-deg 5 --duration 10
+```
+
+`--both` 分三段：只动左臂、只动右臂、两臂一起动，每段 `--duration` 秒。被驱动的一侧打印 `tracking`，另一侧打印 `idle hold`。
+
+检查项：
+
+1. `tracking` 的 max 与单臂 T6 相当（被驱动关节约 2° 以内）。
+2. `idle hold` 只有静态重力偏差（J2/J3 不超过约 1°），而且不随另一只臂的正弦变化。如果闲置的那只臂跟着动，说明 CAN 名接反或串线，立刻停下检查 9.1。
+3. 两臂一起动时不卡顿、没有嗡声加重。
+
+### 9.4 独立性
+
+1. 两个 server 都在跑时，在终端 B 按 Ctrl-C：右臂打印 `MOVE J hold at measured pose`，不掉。
+2. 左臂不受影响：`client_check --side left --joint 1 --amp-deg 5` 仍然正常跟踪。
+3. 重新启动右臂 server，`client_check --both` 再跑一段，确认能恢复。
+
+## 10. 汇报模板（每项都复制终端输出）
 
 ```text
 T1 spring: 静止偏移 / 推回情况 / 振荡? / trip_reason / log 路径
@@ -192,6 +270,7 @@ T3' (重做 T2): 漂移对比
 T4 dropout: 0.1/0.5/2 s 的 max move，肉眼现象
 T5 刚度: 每档手感、振荡、saturation ticks，选定的 kp/kd
 T6 server: 各关节 tracking error、断开后是否保持、夹爪 1.0/0.0 对应的实测宽度
+T8 双臂: 两个 bus-info 与 can_left/can_right 对应、左右各自 gravity_id 结果、--both 三段的 tracking 和 idle hold、Ctrl-C 一侧后另一侧是否仍正常
 异常: 任何 SERVO STOPPED / trip_reason 原文
 ```
 

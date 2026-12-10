@@ -11,16 +11,18 @@ import time
 import numpy as np
 
 from .arm import hold_movej, open_robot, read_state, wait_motion_done
+from .side import add_side_args, resolve_side
 
 PARK_Q = np.zeros(6)
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--channel", default="can0")
+    add_side_args(ap, tool=False)
     ap.add_argument("--speed", type=int, default=10, help="MOVE J speed percent")
     ap.add_argument("--yes", action="store_true")
-    args = ap.parse_args(argv)
+    args = resolve_side(ap.parse_args(argv))
+    print(f"park side={args.side} channel={args.channel}")
     robot, gripper = open_robot(args.channel)
     try:
         st = read_state(robot, gripper)

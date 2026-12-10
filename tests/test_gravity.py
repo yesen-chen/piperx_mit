@@ -50,7 +50,7 @@ class GravityTest(unittest.TestCase):
 
     def test_default_tool_is_cad(self):
         q = np.array([0.0, 1.2, -1.0, 0.0, 0.5, 0.0])
-        np.testing.assert_allclose(Tool.load("gripper").gravity(q), arm_gravity(q))
+        np.testing.assert_allclose(Tool().gravity(q), arm_gravity(q))
 
 
 if __name__ == "__main__":
