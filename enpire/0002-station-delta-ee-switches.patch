@@ -1,0 +1,98 @@
+diff --git a/enpire/env/forge/robot/yam/_base_yam_env.py b/enpire/env/forge/robot/yam/_base_yam_env.py
+index 6ec44aa..b583f46 100644
+--- a/enpire/env/forge/robot/yam/_base_yam_env.py
++++ b/enpire/env/forge/robot/yam/_base_yam_env.py
+@@ -38,6 +38,13 @@ from enpire.env.forge.robot.yam.kinematics import (
+ DELTA_EE_CONTROL_MODES = ("delta_ee_pose", "delta_ee_pose_translation")
+ 
+ 
++def _env_choice(name: str, choices: Sequence[str], default: str) -> str:
++    value = os.environ.get(name, "").strip().lower() or default
++    if value not in choices:
++        raise ValueError(f"{name}={value!r}; expected one of {list(choices)}")
++    return value
++
++
+ class _BaseYamEnv(gym.Env):
+     CAMERA_HEIGHT, CAMERA_WIDTH = 480, 640
+ 
+@@ -113,6 +120,18 @@ class _BaseYamEnv(gym.Env):
+         # intuitive control when teleoperating with grippers.
+         # Set via ``set_grasp_site_offset(m)`` — default 0.0 for backward compat.
+         self._grasp_site_offset_m: float = 0.0
++        # Station switches for non-YAM arms (e.g. PiperX). Defaults keep YAM.
++        # ENPIRE_DELTA_EE_SEED=command seeds the delta-EE accumulator after
++        # reset from the commanded reset joints instead of measured joints, so
++        # static gravity sag is not baked into the first policy command.
++        # ENPIRE_RIGHT_FIXTURE_Z_REANCHOR=0 turns off the right-arm fixture Z
++        # re-anchor, which would otherwise copy that sag into the command.
++        self._delta_ee_seed_source = _env_choice(
++            "ENPIRE_DELTA_EE_SEED", ("measured", "command"), "measured"
++        )
++        self._right_fixture_z_reanchor = (
++            _env_choice("ENPIRE_RIGHT_FIXTURE_Z_REANCHOR", ("1", "0"), "1") == "1"
++        )
+         from enpire.env.forge.robot.models.station.paths import get_station_xml
+ 
+         model_path = get_station_xml()
+@@ -833,6 +852,20 @@ class _BaseYamEnv(gym.Env):
+             "right": np.zeros(3, dtype=np.float32),
+         }
+ 
++    def _seed_delta_ee_after_reset(
++        self, observation: dict[str, np.ndarray], target_state: Mapping[str, Any]
++    ) -> None:
++        """Seed the delta-EE accumulator at the end of reset (see ENPIRE_DELTA_EE_SEED)."""
++        if self._delta_ee_seed_source == "command":
++            self._record_ee_pose_cmd(target_state)
++            self._record_gripper_cmd(observation, overwrite=False)
++            self._last_delta_ee_pos = {
++                "left": np.zeros(3, dtype=np.float32),
++                "right": np.zeros(3, dtype=np.float32),
++            }
++        else:
++            self._seed_delta_ee_command(observation)
++
+     def _record_gripper_cmd(self, source: Mapping[str, Any], *, overwrite: bool = True) -> None:
+         recorded = dict(getattr(self, "last_commanded_gripper", None) or {})
+         for side in ("left", "right"):
+@@ -1097,7 +1130,12 @@ class _BaseYamEnv(gym.Env):
+                 last_delta_z = float(
+                     np.asarray(self._last_delta_ee_pos[side], dtype=np.float64).reshape(3)[2]
+                 )
+-                if side == "right" and last_delta_z < 0.0 and delta_ee_pos[2] > 0.0:
++                if (
++                    self._right_fixture_z_reanchor
++                    and side == "right"
++                    and last_delta_z < 0.0
++                    and delta_ee_pos[2] > 0.0
++                ):
+                     right_observed_pos = np.asarray(
+                         self._last_observed_ee_pos["right"], dtype=np.float64
+                     )
+diff --git a/enpire/env/forge/robot/yam/yam_real_env.py b/enpire/env/forge/robot/yam/yam_real_env.py
+index 8b0f4d6..c918b5c 100644
+--- a/enpire/env/forge/robot/yam/yam_real_env.py
++++ b/enpire/env/forge/robot/yam/yam_real_env.py
+@@ -198,7 +198,7 @@ class YamRealEnv(_BaseYamEnv):
+         _obs_ts = obs.pop("__timestamps", None)
+         # Initialize current joint positions for delta control tracking
+         if self._is_delta_mode:
+-            self._seed_delta_ee_command(obs)
++            self._seed_delta_ee_after_reset(obs, target_state)
+         info = self._get_info()
+         if _obs_ts is not None:
+             info["__timestamps"] = _obs_ts
+diff --git a/enpire/env/forge/robot/yam/yam_sim_env.py b/enpire/env/forge/robot/yam/yam_sim_env.py
+index 0fe58e9..ba7e68e 100644
+--- a/enpire/env/forge/robot/yam/yam_sim_env.py
++++ b/enpire/env/forge/robot/yam/yam_sim_env.py
+@@ -201,7 +201,7 @@ class YamSimEnv(_BaseYamEnv):
+         # Initialize current joint positions for delta control tracking
+         if self._is_delta_mode:
+             self._update_current_joint_pos_from_observation(obs)
+-            self._seed_delta_ee_command(obs)
++            self._seed_delta_ee_after_reset(obs, target_state)
+ 
+         info = self._get_info()
+         if _obs_ts is not None:

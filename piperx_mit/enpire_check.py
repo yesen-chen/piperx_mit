@@ -37,13 +37,29 @@ AXES = {"x": 0, "y": 1, "z": 2}
 OFFLINE_PORTS = (21333, 21334)
 
 
+PIPERX_DELTA_EE_ENV = {"ENPIRE_DELTA_EE_SEED": "command", "ENPIRE_RIGHT_FIXTURE_Z_REANCHOR": "0"}
+
+
 def setup_env_vars(model):
+    """Same variables as enpire/env.sh, which collection and policy runs source."""
     model = Path(model).resolve()
     os.environ.setdefault("CAP_TOP_CAMERA_BACKEND", "realsense")
     os.environ.setdefault("YAM_STATION_CALIBRATED_XML_PATH", str(model))
     os.environ.setdefault("ENPIRE_ROBOT_POSES_JSON", str(model.with_name("piperx_poses.json")))
-    for key in ("CAP_TOP_CAMERA_BACKEND", "YAM_STATION_CALIBRATED_XML_PATH", "ENPIRE_ROBOT_POSES_JSON"):
+    for key, value in PIPERX_DELTA_EE_ENV.items():
+        os.environ.setdefault(key, value)
+    for key in ("CAP_TOP_CAMERA_BACKEND", "YAM_STATION_CALIBRATED_XML_PATH", "ENPIRE_ROBOT_POSES_JSON",
+                *PIPERX_DELTA_EE_ENV):
         print(f"  {key}={os.environ[key]}")
+
+
+def check_delta_ee_switches(env_cls):
+    """Fail before connecting if ENPIRE lacks 0002 or the switches are not PiperX's."""
+    if not hasattr(env_cls, "_seed_delta_ee_after_reset"):
+        raise SystemExit("ENPIRE is missing piperx_mit/enpire/0002-station-delta-ee-switches.patch")
+    bad = {k: os.environ[k] for k, v in PIPERX_DELTA_EE_ENV.items() if os.environ[k] != v}
+    if bad:
+        raise SystemExit(f"PiperX needs {PIPERX_DELTA_EE_ENV}, got {bad} (source piperx_mit/enpire/env.sh)")
 
 
 def ask(msg, yes):
@@ -133,55 +149,18 @@ def _ee_mm(env, st, side):
     return cmd, meas
 
 
-def seed_delta_ee_from_hover(env):
-    """Seed the delta-EE accumulator from the hover command, not measured FK.
-
-    ``reset(alias=hover)`` holds HOVER_EE (model z ~199.6 mm). ENPIRE then seeds
-    ``last_commanded`` from measured joints (FK z ~188 mm on this arm). The first
-    delta-EE segment would immediately command that sagged pose, so ``dp_z`` is
-    the extra drop, not the sine — cartesian already avoids this by holding
-    HOVER_EE_POSE instead of the measurement.
-    """
-    from enpire.env.forge.robot.constants import HOVER_JOINT_POSE
-
-    env._seed_delta_ee_command(HOVER_JOINT_POSE)
-
-
-def disable_yam_right_fixture_z_reanchor(env):
-    """YAM snaps right commanded Z to measured on the first down-to-up.
-
-    That is for a right-arm fixture contact; PiperX has none. The snap copies
-    gravity sag into the command, so the z segment ends ~11 mm low and the
-    rotation segment stays there. Clearing last Δz before convert makes the
-    condition ``last_delta_z < 0 and delta_z > 0`` never fire.
-    """
-    inner = env._convert_from_delta_ee_to_cartesian
-
-    def wrapped(action):
-        pos = (env._last_delta_ee_pos or {}).get("right")
-        if pos is not None:
-            pos = np.asarray(pos, np.float32).copy()
-            pos[2] = 0.0
-            env._last_delta_ee_pos["right"] = pos
-        return inner(action)
-
-    env._convert_from_delta_ee_to_cartesian = wrapped
-
-
 def run_delta_ee(env, move, amp, duration, hz, yes):
     from scipy.spatial.transform import Rotation
 
     from enpire.env.forge.robot.yam.kinematics import _quat_xyzw_to_rot6d
 
     identity = np.array([1, 0, 0, 0, 1, 0], np.float32)
-    disable_yam_right_fixture_z_reanchor(env)
-    seed_delta_ee_from_hover(env)
     st0 = side_state(env)
-    print("delta_ee: YAM right-arm fixture z re-anchor disabled (PiperX has no fixture)")
+    # reset() seeded the accumulator itself (ENPIRE_DELTA_EE_SEED=command), as in collection/policy.
     for s in move:
         cmd, meas = _ee_mm(env, st0, s)
-        print(f"[{s}] delta_ee seed from hover cmd, not measured: "
-              f"commanded_mm={np.round(cmd, 1).tolist()} measured_mm={np.round(meas, 1).tolist()}")
+        print(f"[{s}] delta_ee seed after reset: commanded_mm={np.round(cmd, 1).tolist()} "
+              f"measured_mm={np.round(meas, 1).tolist()}")
     segments = [(f"translate world {a}", AXES[a], None) for a in AXES] + [("rotate about world z", None, "z")]
     for name, k, rot_axis in segments:
         ask(f"delta_ee: {'+'.join(move)} {name}, {duration:.0f} s (out and back).", yes)
@@ -247,6 +226,7 @@ def main(argv=None):
     from enpire.env.forge.robot.yam import yam_real_env
     from enpire.env.forge.robot.yam.yam_real_env import YamRealEnv
 
+    check_delta_ee_switches(YamRealEnv)
     if args.offline:
         yam_real_env.LEFT_FOLLOWER_PORT, yam_real_env.RIGHT_FOLLOWER_PORT = OFFLINE_PORTS
     print(f"  ports left={yam_real_env.LEFT_FOLLOWER_PORT} right={yam_real_env.RIGHT_FOLLOWER_PORT}"

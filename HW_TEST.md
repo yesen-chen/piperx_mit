@@ -23,7 +23,7 @@ PY=/home/yesen/piper_sdk/.venv/bin/python
 
 双臂时不要用上面的 `can0`，改用第 9 节的固定命名 `can_left` / `can_right`。
 
-先做离线自检（不接臂也能跑，约 1 分钟，应显示 `Ran 45 tests ... OK`；站点模型的测试需要 `mujoco mink daqp scipy pyyaml`，没装时会跳过）：
+先做离线自检（不接臂也能跑，约 1 分钟，应显示 `Ran 50 tests ... OK`；站点模型的测试需要 `mujoco mink daqp scipy pyyaml`，ENPIRE 开关的测试还需要 ENPIRE 已打 0002 补丁和 `tyro`，没装时会跳过）：
 
 ```bash
 $PY -m unittest discover -s tests
@@ -316,10 +316,15 @@ $PY -m piperx_mit.fk_check --side left
 ```bash
 cd /home/yesen/cys/agent_robot
 git -C third_party/ENPIRE apply ../../piperx_mit/enpire/0001-robot-poses-override.patch
+git -C third_party/ENPIRE apply ../../piperx_mit/enpire/0002-station-delta-ee-switches.patch
 source piperx_mit/enpire/env.sh
 ```
 
-- 补丁只增加一个开关：设置 `ENPIRE_ROBOT_POSES_JSON` 时，用 PiperX 的 reset（全 0 折叠位）和 hover 位姿替换 YAM 的值；不设置时行为不变。
+- 0001 只增加一个开关：设置 `ENPIRE_ROBOT_POSES_JSON` 时，用 PiperX 的 reset（全 0 折叠位）和 hover 位姿替换 YAM 的值；不设置时行为不变。
+- 0002 给 delta-EE 加两个开关（改的是 `YamRealEnv` / `YamSimEnv` 本身，采集、策略、`enpire_check` 走同一套逻辑）。不设置时与 YAM 完全一致。`env.sh` 会设好：
+  - `ENPIRE_DELTA_EE_SEED=command`：reset 结束时，delta 累加器种在 **reset 指令关节** 的 FK 上，而不是实测 FK。PiperX 在 hover 静态下垂约 10 mm；种在实测上时，策略第一段就会把目标压到下垂高度，且之后不会恢复。
+  - `ENPIRE_RIGHT_FIXTURE_Z_REANCHOR=0`：关闭 YAM 右臂的夹具重锚（z 从下往上折返时把指令 z 对齐到实测）。PiperX 没有这套夹具，重锚会把下垂抄进指令，右臂 z 段会掉约 11 mm。
+- 采集和策略的启动脚本必须先 `source piperx_mit/enpire/env.sh`。`enpire_check` 在连接前检查补丁和这两个变量，不对就直接退出。
 - 右臂还没装 D405，ENPIRE 的相机列表里不能有 `right`，否则启动报 `No MuJoCo camera for logical camera 'right'`。
 - 离线排练（不接臂，用 21333/21334 端口，绝不占用真机端口）：
 
@@ -353,8 +358,7 @@ $PY -m piperx_mit.enpire_check --mode delta_ee  --move right --amp 0.02
   - 目测方向：x 向前、y 向左、z 向上。
 - `delta_ee`：沿 x、y、z 各平移一个来回，再绕世界 z 转 ±10°。
   - `back at start?` 的 `dp` 应在几 mm 内（与 cartesian 的 tracking 同量级）。
-  - 启动时会把 delta 累加器种在 **hover 指令位姿** 上，而不是实测 FK；否则第一段会把目标改到下垂后的实测高度，`dp_z` 会变成约 −10 mm 且加 kp 也消不掉。
-  - YAM 右臂在 z 从下往上折返时会把指令 z 对齐到实测（防压夹具）；PiperX 没有这套夹具，`enpire_check` 会关掉这个重锚，否则右臂 z 段会稳定掉约 11 mm。
+  - 开头打印的 `delta_ee seed after reset` 里，`commanded_mm` 应等于 hover 指令位姿（不是 `measured_mm`）；每段结束后的 `commanded_mm` 也应回到 hover，右臂 z 段之后不应下移约 11 mm。这两点由 0002 开关保证（见 10.4）。
   - 目测转动绕竖直轴。
 - 右臂三种模式都通过后，左臂重复一次，最后 `--move both`。
 
