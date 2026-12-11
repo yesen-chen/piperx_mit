@@ -23,7 +23,7 @@ PY=/home/yesen/piper_sdk/.venv/bin/python
 
 双臂时不要用上面的 `can0`，改用第 9 节的固定命名 `can_left` / `can_right`。
 
-先做离线自检（不接臂也能跑，约 1 分钟，应显示 `Ran 44 tests ... OK`；站点模型的测试需要 `mujoco mink daqp scipy pyyaml`，没装时会跳过）：
+先做离线自检（不接臂也能跑，约 1 分钟，应显示 `Ran 45 tests ... OK`；站点模型的测试需要 `mujoco mink daqp scipy pyyaml`，没装时会跳过）：
 
 ```bash
 $PY -m unittest discover -s tests

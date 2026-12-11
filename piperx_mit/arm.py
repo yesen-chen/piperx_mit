@@ -27,6 +27,8 @@ TFF_MAX = 16.0 * TORQUE_C
 FIRMWARE = "S-V1.8-8"
 INTERP_DEFAULT_S = 1.0 / 30.0   # first command, or unknown client rate
 INTERP_MAX_S = 0.1              # do not stretch a late packet across a long gap
+FLOAT_KP = 1e-6                 # kp at or below this is float: the target follows the arm
+GAIN_RAMP_S = 0.3               # kp/kd ramp when a joint leaves float
 
 
 @dataclass
@@ -168,6 +170,7 @@ class PiperXMIT:
         self._interp_t0 = 0.0
         self._interp_dt = self.dt
         self._last_target_t = None
+        self._gain_t0 = np.full(6, -np.inf)
         self._pause_until = 0.0
         self._t_enter = 0.0
         self._thread = None
@@ -219,7 +222,12 @@ class PiperXMIT:
         q = np.clip(np.asarray(q, float), self.q_lo, self.q_hi)
         now = time.monotonic()
         with self._lock:
+            floating = self.kp <= FLOAT_KP
             if self._q_cmd is not None:
+                if self.last_state is not None:
+                    # A floating joint's command is wherever the arm is, so a
+                    # stiff target taken over from float starts from there.
+                    self._q_cmd[floating] = self.last_state.q[floating]
                 gap = None if self._last_target_t is None else now - self._last_target_t
                 self._interp_dt = (INTERP_DEFAULT_S if gap is None
                                    else float(np.clip(gap, self.dt, INTERP_MAX_S)))
@@ -227,17 +235,19 @@ class PiperXMIT:
                 self._interp_t0 = now
                 self._last_target_t = now
             self._goal = q
-            if kp is not None:
-                self.kp = np.asarray(kp, float).copy()
-            if kd is not None:
-                self.kd = np.asarray(kd, float).copy()
+            self._set_gains_locked(kp, kd, now)
 
     def set_gains(self, kp=None, kd=None):
         with self._lock:
-            if kp is not None:
-                self.kp = np.asarray(kp, float).copy()
-            if kd is not None:
-                self.kd = np.asarray(kd, float).copy()
+            self._set_gains_locked(kp, kd, time.monotonic())
+
+    def _set_gains_locked(self, kp, kd, now):
+        if kp is not None:
+            kp = np.asarray(kp, float).copy()
+            self._gain_t0[(self.kp <= FLOAT_KP) & (kp > FLOAT_KP)] = now
+            self.kp = kp
+        if kd is not None:
+            self.kd = np.asarray(kd, float).copy()
 
     @property
     def goal(self):
@@ -328,15 +338,22 @@ class PiperXMIT:
 
     def _tick(self, st, now):
         with self._lock:
-            goal, kp_full, kd_full = self._goal, self.kp, self.kd
-            q_from, t0, T = self._interp_from, self._interp_t0, self._interp_dt
+            kp_full, kd_full = self.kp.copy(), self.kd.copy()
+            floating = kp_full <= FLOAT_KP
+            # Float ignores the client position: the command tracks the arm.
+            self._goal[floating] = st.q[floating]
+            self._interp_from[floating] = st.q[floating]
+            self._q_cmd[floating] = st.q[floating]
+            goal, q_from, t0, T = self._goal, self._interp_from, self._interp_t0, self._interp_dt
             step = self.lim.max_joint_vel * self.dt
             s = 1.0 if T <= 0 else min(1.0, max(0.0, (now - t0) / T))
             desired = q_from + s * (goal - q_from)
             self._q_cmd = self._q_cmd + np.clip(desired - self._q_cmd, -step, step)
             q_cmd = self._q_cmd.copy()
+            leave_float = np.clip((now - self._gain_t0) / GAIN_RAMP_S, 0.0, 1.0)
 
         ramp = min(1.0, max(0.02, (now - self._t_enter) / self.ramp_s)) if self.ramp_s > 0 else 1.0
+        ramp = np.minimum(ramp, leave_float)
         kp, kd = kp_full * ramp, kd_full * ramp
 
         opening = st.gripper_m if np.isfinite(st.gripper_m) else 0.0

@@ -55,6 +55,29 @@ class ServoTest(unittest.TestCase):
         self.assertLess(abs(qcmd[-1] - (q0[5] + delta)), 0.002)
         servo.stop()
 
+    def test_float_then_stiff_target_is_bumpless(self):
+        # ENPIRE connects with pos=0, kp=kd=0 (float), then resets with the
+        # measured pose and full gains. The zero position must not be tracked.
+        robot = FakeRobot(q0=(0.0, 1.2, -1.0, 0.8, 0.5, 0.6))
+        kp, kd = [20, 22, 16, 10, 6, 4], [1.0, 0.8, 0.6, 0.4, 0.3, 0.2]
+        try:
+            servo = run_servo(robot, 0.6, kp=kp, kd=kd)
+            servo.set_target(np.zeros(6), np.zeros(6), np.zeros(6))
+            time.sleep(0.5)
+            np.testing.assert_allclose(servo._q_cmd, robot.q, atol=0.01)
+            q_float = robot.q.copy()
+            peak = 0.0
+            for _ in range(30):
+                servo.set_target(q_float, kp, kd)
+                time.sleep(1 / 30)
+                peak = max(peak, np.abs(servo.dq_fd).max())
+            self.assertTrue(servo.running, servo.trip_reason)
+            self.assertLess(peak, 0.5)
+            self.assertLess(np.abs(robot.q - q_float).max(), np.radians(3.0))
+            servo.stop()
+        finally:
+            robot.disconnect()
+
     def test_tracks_target_with_slew_limit(self):
         servo = run_servo(self.robot, 0.3, limits=Limits(max_joint_vel=0.5))
         goal = self.robot.q + np.array([0, 0, 0, 0, 0, 0.3])
