@@ -1,9 +1,8 @@
-# PiperX bimanual station. World frame follows ENPIRE's YAM station:
-# x forward (towards the table), y left, z up; units m / deg.
+# PiperX bimanual station. World frame = left arm base_link:
+# x forward (left base +x, towards the table), y left, z up; units m / deg.
 # Edit, then rebuild:  python -m piperx_mit.build_station
 #
-# base_*  : arm base_link origin in the world frame. Measure them; the
-#           defaults copy YAM (+-0.31 m, z 0.75) and are NOT this bench.
+# base_*  : arm base_link origin in the world frame.
 # tool    : name of piperx_mit/piperx_mit/tools/<tool>.json. Its "tcp" section
 #           (offset from the flange) becomes <side>_grasp_site.
 # wrist_camera: pose of the D405 body in the flange frame, or null if none.
@@ -11,10 +10,10 @@
 #           to models/piperx_poses.json (ENPIRE_ROBOT_POSES_JSON). Reset "home"
 #           is all zeros = the folded rest pose.
 
-base_source: default   # default | tape | calibrated
+base_source: tape   # default | tape | calibrated
 
 left:
-  base_xyz: [0.2525, 0.31, 0.75]
+  base_xyz: [0, 0, 0]
   base_rpy_deg: [0, 0, 0]
   tool: gripper_d405_left
   hover_joint_deg: [0, 70, -40, 0, 0, 0]
@@ -24,8 +23,8 @@ left:
     source: placeholder
 
 right:
-  base_xyz: [0.2525, -0.31, 0.75]
-  base_rpy_deg: [0, 0, 0]
+  base_xyz: [-0.005, -0.574, 0]  # tape 56.6 cm + two fingertip checks (~8 mm y, ~5 mm x)
+  base_rpy_deg: [0, 0, 0]        # yaw not needed; x/y residuals stable across poses
   tool: gripper_right
   hover_joint_deg: [0, 70, -40, 0, 0, 0]
   wrist_camera: null
@@ -33,4 +32,4 @@ right:
 top_camera:
   xyz: [0.0989, 0.0219, 1.6709]
   quat_wxyz: [-0.19740752, -0.67901343, -0.68304572, -0.18281020]
-  source: placeholder   # copied from YAM station.xml; replace after calibration
+  source: placeholder   # still YAM numbers; invalid in left-base world until calibrated

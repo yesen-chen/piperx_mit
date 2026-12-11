@@ -40,7 +40,7 @@
       0.0
     ],
     "gripper_max_m": 0.1,
-    "source": "urdf"
+    "source": "measured"
   },
   "info": {
     "identified": "2026-12-09 22:40:31",

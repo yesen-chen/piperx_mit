@@ -127,18 +127,68 @@ def run_cartesian(env, move, amp, duration, yes):
                   f"(static tcp offset at start {static:.1f} mm, world)")
 
 
+def _ee_mm(env, st, side):
+    cmd = np.asarray(env.last_commanded_ee_pose[side]["pos"], float) * 1000
+    meas = np.asarray(st[side]["ee_pos"], float) * 1000
+    return cmd, meas
+
+
+def seed_delta_ee_from_hover(env):
+    """Seed the delta-EE accumulator from the hover command, not measured FK.
+
+    ``reset(alias=hover)`` holds HOVER_EE (model z ~199.6 mm). ENPIRE then seeds
+    ``last_commanded`` from measured joints (FK z ~188 mm on this arm). The first
+    delta-EE segment would immediately command that sagged pose, so ``dp_z`` is
+    the extra drop, not the sine — cartesian already avoids this by holding
+    HOVER_EE_POSE instead of the measurement.
+    """
+    from enpire.env.forge.robot.constants import HOVER_JOINT_POSE
+
+    env._seed_delta_ee_command(HOVER_JOINT_POSE)
+
+
+def disable_yam_right_fixture_z_reanchor(env):
+    """YAM snaps right commanded Z to measured on the first down-to-up.
+
+    That is for a right-arm fixture contact; PiperX has none. The snap copies
+    gravity sag into the command, so the z segment ends ~11 mm low and the
+    rotation segment stays there. Clearing last Δz before convert makes the
+    condition ``last_delta_z < 0 and delta_z > 0`` never fire.
+    """
+    inner = env._convert_from_delta_ee_to_cartesian
+
+    def wrapped(action):
+        pos = (env._last_delta_ee_pos or {}).get("right")
+        if pos is not None:
+            pos = np.asarray(pos, np.float32).copy()
+            pos[2] = 0.0
+            env._last_delta_ee_pos["right"] = pos
+        return inner(action)
+
+    env._convert_from_delta_ee_to_cartesian = wrapped
+
+
 def run_delta_ee(env, move, amp, duration, hz, yes):
     from scipy.spatial.transform import Rotation
 
     from enpire.env.forge.robot.yam.kinematics import _quat_xyzw_to_rot6d
 
     identity = np.array([1, 0, 0, 0, 1, 0], np.float32)
+    disable_yam_right_fixture_z_reanchor(env)
+    seed_delta_ee_from_hover(env)
+    st0 = side_state(env)
+    print("delta_ee: YAM right-arm fixture z re-anchor disabled (PiperX has no fixture)")
+    for s in move:
+        cmd, meas = _ee_mm(env, st0, s)
+        print(f"[{s}] delta_ee seed from hover cmd, not measured: "
+              f"commanded_mm={np.round(cmd, 1).tolist()} measured_mm={np.round(meas, 1).tolist()}")
     segments = [(f"translate world {a}", AXES[a], None) for a in AXES] + [("rotate about world z", None, "z")]
     for name, k, rot_axis in segments:
         ask(f"delta_ee: {'+'.join(move)} {name}, {duration:.0f} s (out and back).", yes)
         st = side_state(env)
         start = {s: st[s]["ee_pos"].astype(float).copy() for s in st}
         q_start = {s: Rotation.from_quat(st[s]["ee_quat"]) for s in st}
+        q_start_deg = {s: np.degrees(st[s]["joint_pos"]).copy() for s in st}
         n = int(duration * hz)
         for i in range(n):
             # one sine period: sum of deltas returns to the start
@@ -163,8 +213,13 @@ def run_delta_ee(env, move, amp, duration, hz, yes):
         for s in move:
             dp = (now[s]["ee_pos"] - start[s]) * 1000
             dr = np.degrees((Rotation.from_quat(now[s]["ee_quat"]) * q_start[s].inv()).magnitude())
+            cmd_end, meas_end = _ee_mm(env, now, s)
             print(f"[{s}] delta_ee {name}: back at start? dp_mm={np.round(dp, 1).tolist()} dR={dr:.2f} deg "
                   f"(peak was {amp * 100:.1f} cm{' / 10 deg' if rot_axis else ''})")
+            print(f"[{s}]   start q_deg={np.round(q_start_deg[s], 1).tolist()} "
+                  f"tcp_mm={np.round(start[s] * 1000, 1).tolist()}")
+            print(f"[{s}]   end   q_deg={np.round(np.degrees(now[s]['joint_pos']), 1).tolist()} "
+                  f"tcp_mm={np.round(meas_end, 1).tolist()} commanded_mm={np.round(cmd_end, 1).tolist()}")
 
 
 def main(argv=None):
@@ -204,9 +259,15 @@ def main(argv=None):
         ask("Reset to hover (both arms, ~0.3 rad/s).", args.yes)
         env.reset(options={"alias": "hover"})
         st = side_state(env)
+        from enpire.env.forge.robot.constants import HOVER_EE_POSE
+
         for s in ("left", "right"):
+            hover = np.asarray(HOVER_EE_POSE[s]["position"], float) * 1000
+            meas = np.round(st[s]["ee_pos"] * 1000, 1)
             print(f"[{s}] at hover: q_deg={np.round(np.degrees(st[s]['joint_pos']), 1).tolist()} "
-                  f"tcp world xyz_mm={np.round(st[s]['ee_pos'] * 1000, 1).tolist()}")
+                  f"tcp world xyz_mm={meas.tolist()} "
+                  f"(commanded hover {np.round(hover, 1).tolist()}, "
+                  f"static d={np.round(meas - hover, 1).tolist()} mm)")
         if args.mode == "joint":
             ask(f"joint_position: {'+'.join(move)} J{args.joint} +-{amp} deg, {args.duration:.0f} s.", args.yes)
             run_joint(env, move, args.joint - 1, amp, args.duration)

@@ -352,7 +352,9 @@ $PY -m piperx_mit.enpire_check --mode delta_ee  --move right --amp 0.02
   - `max tracking error` 应小于约 10 mm；`static tcp offset` 是静态重力偏差。
   - 目测方向：x 向前、y 向左、z 向上。
 - `delta_ee`：沿 x、y、z 各平移一个来回，再绕世界 z 转 ±10°。
-  - `back at start?` 的 `dp` 应在几 mm 内；z 上多出的几 mm 是 ENPIRE 用实测位姿重新起算（右臂向上反向时还会把 z 对齐到实测）导致的，与静态下垂同量级就正常。
+  - `back at start?` 的 `dp` 应在几 mm 内（与 cartesian 的 tracking 同量级）。
+  - 启动时会把 delta 累加器种在 **hover 指令位姿** 上，而不是实测 FK；否则第一段会把目标改到下垂后的实测高度，`dp_z` 会变成约 −10 mm 且加 kp 也消不掉。
+  - YAM 右臂在 z 从下往上折返时会把指令 z 对齐到实测（防压夹具）；PiperX 没有这套夹具，`enpire_check` 会关掉这个重锚，否则右臂 z 段会稳定掉约 11 mm。
   - 目测转动绕竖直轴。
 - 右臂三种模式都通过后，左臂重复一次，最后 `--move both`。
 
