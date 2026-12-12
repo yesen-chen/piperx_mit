@@ -9,7 +9,7 @@
 2. 所有程序的退出路径（Ctrl-C、故障、超速、反馈丢失）都会自动切成 **MOVE J 在当前实测位姿保持**。看到 `MOVE J hold` 就说明臂已经被位置环接住，属正常。
 3. 不要修改 `piperx_mit/arm.py` 里的安全逻辑或 `Limits` 默认值来"让测试通过"。参数要调整时，先把现象和日志汇报给人。
 4. 每个测试只由人按 Enter 或 Ctrl-C 来推进，AI 不要自动连续跑多个真机命令。
-5. 每一步都要把终端的完整输出和生成的日志路径（`~/piperx_logs/mit/*.npz`）记下来，填到第 11 节的汇报模板里。
+5. 每一步都要把终端的完整输出和生成的日志路径（`~/piperx_logs/mit/*.npz`）记下来，填到第 12 节的汇报模板里。
 6. 跑任何离线/排练命令前先确认 11333/11334 端口上有没有真机 server（`ss -ltnp | grep 1133`）。离线排练只用 `--fake --port 2133x` 和 `enpire_check --offline`。
 
 ## 1. 环境准备（每次上电后）
@@ -23,7 +23,7 @@ PY=/home/yesen/piper_sdk/.venv/bin/python
 
 双臂时不要用上面的 `can0`，改用第 9 节的固定命名 `can_left` / `can_right`。
 
-先做离线自检（不接臂也能跑，约 1 分钟，应显示 `Ran 50 tests ... OK`；站点模型的测试需要 `mujoco mink daqp scipy pyyaml`，ENPIRE 开关的测试还需要 ENPIRE 已打 0002 补丁和 `tyro`，没装时会跳过）：
+先做离线自检（不接臂也能跑，约 2 分钟，应显示 `Ran 59 tests ... OK`；站点模型的测试需要 `mujoco mink daqp scipy pyyaml`，ENPIRE 开关的测试还需要 ENPIRE 已打 0002 补丁和 `tyro`，没装时会跳过）：
 
 ```bash
 $PY -m unittest discover -s tests
@@ -364,7 +364,95 @@ $PY -m piperx_mit.enpire_check --mode delta_ee  --move right --amp 0.02
 
 Ctrl-C 只停止发送，server 保持最后的目标；要退出时再在各自 server 终端按 Ctrl-C（MOVE J 保持）。
 
-## 11. 汇报模板（每项都复制终端输出）
+## 11. T10 cuRobo（ENPIRE 和 ASPIRE 的运动规划）
+
+`build_station` 同时生成 `models/curobo_root/`，ENPIRE 的 portal 规划器和 ASPIRE 的 cuRobo 服务（`model=yam_real`）都读它。名字沿用 YAM（`left_joint1..6`、`left_grasp` 等），两边都不用改代码：
+
+- `station_physics_fixed_fingers.urdf`：双臂 URDF，`base_link` = 左臂底座 = 世界坐标系；`<side>_grasp` 与 MuJoCo 的 `<side>_grasp_site` 是同一个点；手指固定在全开；有 `table:` 时带 `play_table` 盒子。
+- `curobo/yam_dual_isaacsim_physics_fixed_fingers.yml`：cuRobo v1 配置（碰撞球、自碰撞忽略表、`retract_config` = hover）。
+- `curobo/piperx_dual_segmentation_spheres.yml`：ASPIRE 从深度点云里抠掉机械臂用的细球。
+- `piperx_station.xml` 带同一套碰撞球和桌面盒子，ENPIRE 用它做 MuJoCo 碰撞复核（只检查臂-臂、臂-桌面）。
+
+### 11.1 量桌面（一次性）
+
+在世界坐标系（左臂底座 base_link 原点，x 向前、y 向左、z 向上）里量：
+
+- `top_z`：桌面高度。底座就装在桌面上时约为 0；底座下面有垫块时为负值。
+- `x_range` / `y_range`：桌面在 x、y 方向的范围（m）。两臂底座都要在范围内，右臂底座在 y ≈ -0.574。
+- `thickness`：随便填 0.05 即可（只影响盒子往下延伸多少）。
+
+把 `station/piperx_dual.yaml` 里注释掉的 `table:` 段打开、填值，`source: tape`，然后：
+
+```bash
+$PY -m piperx_mit.build_station
+$PY -m unittest tests.test_curobo_description
+```
+
+生成器把盒子顶面放在 `top_z - 5 mm`，底座的碰撞球不会因此算成"已经撞桌"。
+
+### 11.2 一次性准备
+
+```bash
+cd /home/yesen/cys/agent_robot
+git -C third_party/ASPIRE apply ../../piperx_mit/aspire/0001-curobo-station-config-paths.patch
+source piperx_mit/enpire/env.sh
+cd piperx_mit
+```
+
+- ASPIRE 补丁（基于 fa00f0e）：`CAP_HARNESS_CUROBO_YAM_REAL_CONFIG` 指向仓库外的配置时，URDF 相对配置文件解析；新增 `CAP_HARNESS_CUROBO_YAM_REAL_SEGMENTATION_SPHERES`。不设置时与 YAM 完全一致。
+- `env.sh` 现在还设置 `ENPIRE_YAM_MODEL_ROOT` 和上面两个 ASPIRE 变量。启动 ENPIRE portal 规划器（8611）或 ASPIRE cuRobo 服务（8118）之前都要先 source。
+- `curobo_check` 用 `$PY` 跑，规划器各自在自己的 venv 里作为子进程启动：ENPIRE 的 `third_party/ENPIRE/.venv`（torch + cuRobo v0.8）、ASPIRE 的 `third_party/ASPIRE/.venv-curobo`。它按 `--model` 设置上面所有变量（默认 `models/piperx_station.xml`），环境里已有不同的值时会覆盖并打印 `overrides`。
+
+### 11.3 离线 GPU 检查（不接臂，AI 也可以跑）
+
+```bash
+$ENPY -m piperx_mit.curobo_check --offline enpire   # portal 规划器开在 28611
+$ENPY -m piperx_mit.curobo_check --offline aspire   # 用 ASPIRE 的 .venv-curobo 起服务在 28118
+```
+
+每条应为 `[ok ]`，最后一行 `ALL OK`。检查内容：
+
+- hover 出发，每只臂 TCP 沿世界 x/y/z 各 ±5 cm，双臂同时上抬、同时向内：规划成功；规划结果在 MuJoCo 模型里复算，终点误差 < 5 mm / 3°，全程在 servo 关节限位内、无接触，不该动的臂不动。
+- TCP 目标在桌面下 2 cm：必须拒绝（没量桌面时跳过，最后会提示）。
+- 两只 TCP 越过中线交叉：必须拒绝（ENPIRE 由 MuJoCo 复核拒绝，ASPIRE 由 cuRobo 自碰撞拒绝），或者规划出无接触的路径。
+- ASPIRE 额外测 `/ik`。ASPIRE 自身的 `/ik` 带点云时会报 500（YAM 配置也一样，是 ASPIRE 的问题），所以 `/ik` 不带点云；`/plan` 带桌面点云。
+
+### 11.4 真机（人来跑，每段 Enter）
+
+前提：T9 全部通过；两个 server 都在跑；11.3 两条都 `ALL OK`；桌面已量。规划器启动约 20 s。
+
+先用 fake server 排练一遍（21333/21334，不占真机端口）：
+
+```bash
+$PY -m piperx_mit.server --side left  --fake --port 21333
+$PY -m piperx_mit.server --side right --fake --port 21334 --tool gripper_right
+$ENPY -m piperx_mit.curobo_check --real --rehearse --yes --move both
+```
+
+真机顺序，先右臂，再左臂，最后双臂：
+
+```bash
+$ENPY -m piperx_mit.curobo_check --real --move right
+$ENPY -m piperx_mit.curobo_check --real --move left
+$ENPY -m piperx_mit.curobo_check --real --move both
+```
+
+流程：
+
+1. 连接（两臂进 float）→ reset 到 hover（0.3 rad/s）。
+2. 先做"只规划不执行"的探测：桌面下 2 cm、双臂交叉（只有 `--move both` 做）。应打印 `refused ... as expected; nothing sent`。
+3. 依次做 ±3 cm 的 x/y/z 移动（`--move both` 是上抬和向内），每段之后规划回 hover。每段先打印规划结果和模型里的终点误差，按 Enter 才执行；轨迹重新按 ≤ 0.3 rad/s 插值，用 `joint_position` 发给 ENPIRE。
+4. 规划失败或模型复核不通过时，不执行并退出。
+
+检查项：
+
+- 每段执行后的 `|d|` 应与 T9 的静态下垂同量级（约 10 mm，主要在 z）。明显更大时停下汇报。
+- 目测方向：x 向前、y 向左、z 向上；双臂段两臂同时动。
+- 全程离桌面、离另一只臂都有明显距离。
+
+Ctrl-C 只停止发送，server 保持最后的目标。
+
+## 12. 汇报模板（每项都复制终端输出）
 
 ```text
 T1 spring: 静止偏移 / 推回情况 / 振荡? / trip_reason / log 路径
@@ -376,6 +464,7 @@ T5 刚度: 每档手感、振荡、saturation ticks，选定的 kp/kd
 T6 server: 各关节 tracking error、断开后是否保持、夹爪 1.0/0.0 对应的实测宽度
 T8 双臂: 两个 bus-info 与 can_left/can_right 对应、左右各自 gravity_id 结果、--both 三段的 tracking 和 idle hold、Ctrl-C 一侧后另一侧是否仍正常
 T9 模型: fk_check 三个位姿的 flange |dp|/dR、尺量 TCP 与 tcp.xyz、卷尺底座值、碰指尖 |d|、enpire_check 三种模式各侧的输出和目测方向
+T10 cuRobo: 桌面量值、两条 --offline 的完整输出、--real right/left/both 每段的 |d| 和目测
 异常: 任何 SERVO STOPPED / trip_reason 原文
 ```
 

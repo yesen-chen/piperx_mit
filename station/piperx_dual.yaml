@@ -29,6 +29,17 @@ right:
   hover_joint_deg: [0, 70, -40, 0, 0, 0]
   wrist_camera: null
 
+# table: the work surface as a cuRobo / MuJoCo box obstacle, world frame, m.
+#   top_z is the surface height (arms standing on it -> about 0); x_range/y_range
+#   the surface extent. The box is emitted 5 mm below top_z. Without this
+#   section nothing stops a cuRobo plan from going through the table.
+# table:
+#   top_z: 0.0
+#   x_range: [-0.15, 0.75]
+#   y_range: [-0.85, 0.30]
+#   thickness: 0.05
+#   source: tape
+
 top_camera:
   xyz: [0.0989, 0.0219, 1.6709]
   quat_wxyz: [-0.19740752, -0.67901343, -0.68304572, -0.18281020]
